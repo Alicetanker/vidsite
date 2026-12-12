@@ -1,0 +1,798 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>视频导览</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%232f6bff'/%3E%3Cpath d='M12 9l11 7-11 7z' fill='white'/%3E%3C/svg%3E">
+<style>
+:root{
+  --bg:#f4f5f7; --panel:#ffffff; --fg:#14161a; --mut:#6a7280; --line:#e3e6eb;
+  --acc:#2f6bff; --accfg:#fff; --chip:#eceff3; --hover:#f1f3f6; --shadow:0 1px 2px rgba(16,24,40,.06),0 8px 24px rgba(16,24,40,.06);
+  --ph1:#e9ecf1; --ph2:#f6f7f9;
+}
+@media (prefers-color-scheme: dark){
+  :root{
+    --bg:#0d0f13; --panel:#16191f; --fg:#e8eaee; --mut:#96a0ae; --line:#252a33;
+    --acc:#5c95ff; --accfg:#0d0f13; --chip:#222731; --hover:#1d2129; --shadow:0 1px 2px rgba(0,0,0,.4);
+    --ph1:#1c2028; --ph2:#232833;
+  }
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{background:var(--bg);color:var(--fg);font:14px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;-webkit-font-smoothing:antialiased}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer}
+.hide{display:none !important}
+
+/* ---------- 启动页 ---------- */
+#launch{min-height:100%;display:flex;align-items:center;justify-content:center;padding:24px}
+.lcard{width:100%;max-width:540px;background:var(--panel);border:1px solid var(--line);border-radius:18px;box-shadow:var(--shadow);padding:34px 34px 26px}
+.logo{width:52px;height:52px;border-radius:14px;background:var(--acc);display:flex;align-items:center;justify-content:center;margin-bottom:18px}
+.logo svg{width:24px;height:24px;fill:var(--accfg)}
+.lcard h2{margin:0 0 6px;font-size:22px;font-weight:650;letter-spacing:.2px}
+.lcard p.sub{margin:0 0 22px;color:var(--mut)}
+.field{display:flex;gap:10px;align-items:stretch}
+.field .btn{display:flex;align-items:center;justify-content:center}
+.field input{flex:1;min-width:0;background:var(--bg);border:1px solid var(--line);border-radius:11px;padding:12px 14px;outline:none;font-size:14px}
+.field input:focus{border-color:var(--acc);box-shadow:0 0 0 3px color-mix(in srgb,var(--acc) 18%,transparent)}
+.btn{border:1px solid var(--line);background:var(--panel);border-radius:11px;padding:12px 16px;white-space:nowrap}
+.btn:hover{background:var(--hover)}
+.btn.primary{width:100%;margin-top:12px;background:var(--acc);color:var(--accfg);border-color:transparent;font-weight:600;padding:13px 16px;font-size:15px}
+.btn.primary:hover{filter:brightness(1.06)}
+.btn.primary:disabled{opacity:.6;cursor:default}
+#lerr{color:#e5484d;font-size:13px;min-height:20px;margin-top:10px}
+.lfoot{display:flex;justify-content:space-between;align-items:center;margin-top:14px;padding-top:14px;border-top:1px solid var(--line);color:var(--mut);font-size:12px}
+.link{background:none;border:0;color:var(--mut);padding:4px 6px;border-radius:6px}
+.link:hover{background:var(--hover);color:var(--fg)}
+/* 创作者标识 */
+.by{color:var(--mut);font-size:12px;white-space:nowrap}
+.by b{color:var(--fg);font-weight:600}
+#corner{position:fixed;right:14px;bottom:10px;z-index:9;padding:5px 10px;border-radius:999px;
+  background:color-mix(in srgb,var(--panel) 82%,transparent);border:1px solid var(--line);
+  color:var(--mut);font-size:12px;pointer-events:none;backdrop-filter:blur(6px)}
+#corner b{color:var(--fg);font-weight:600}
+#picker{margin-top:12px;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--bg)}
+.phead{display:flex;align-items:center;gap:8px;padding:7px 10px 7px 12px;border-bottom:1px solid var(--line);font-size:12px;color:var(--mut)}
+#pcur{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#plist{max-height:230px;overflow:auto;padding:4px}
+.prow{display:flex;align-items:center;gap:8px;padding:7px 9px;border-radius:8px;cursor:pointer}
+.prow:hover{background:var(--hover)}
+.prow.empty{color:var(--mut);cursor:default}
+.prow.empty:hover{background:none}
+.pname{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pcount{color:var(--mut);font-size:11px;white-space:nowrap}
+#puse{width:calc(100% - 16px);margin:8px;padding:10px 14px;font-size:14px}
+#puse:disabled{opacity:.5;cursor:default}
+
+/* ---------- 导览页 ---------- */
+#gallery{display:flex;flex-direction:column;height:100%}
+header.top{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line);padding:12px 20px;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.brand{display:flex;align-items:center;gap:10px;min-width:0}
+.brand .logo{width:30px;height:30px;border-radius:9px;margin:0}
+.brand .logo svg{width:15px;height:15px}
+.brand h1{margin:0;font-size:16px;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:38vw}
+#count,#progress{color:var(--mut);font-size:12px;white-space:nowrap}
+.tools{margin-left:auto;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.tools input{width:220px;background:var(--panel);border:1px solid var(--line);border-radius:9px;padding:8px 11px;outline:none}
+.tools input:focus,.tools select:focus{border-color:var(--acc)}
+.tools select{background:var(--panel);border:1px solid var(--line);border-radius:9px;padding:8px 10px;outline:none}
+.tools .btn{padding:8px 12px;border-radius:9px;font-size:13px}
+.body{flex:1;min-height:0;display:flex}
+#side{width:256px;flex:none;border-right:1px solid var(--line);overflow:auto;padding:10px 8px 30px}
+.sidehead{color:var(--mut);font-size:12px;padding:6px 10px 8px;letter-spacing:.5px}
+.trow{display:flex;align-items:center;gap:6px;padding:6px 8px;border-radius:8px;cursor:pointer;white-space:nowrap}
+.trow:hover{background:var(--hover)}
+.trow.on{background:color-mix(in srgb,var(--acc) 14%,transparent);color:var(--acc);font-weight:600}
+.caret{width:14px;flex:none;text-align:center;color:var(--mut);font-size:10px}
+.ficon{width:16px;height:16px;flex:none;fill:currentColor;opacity:.75}
+.tname{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.tcount{color:var(--mut);font-size:11px;font-weight:400}
+main{flex:1;min-width:0;overflow:auto;padding:18px 20px 60px}
+#grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:16px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;overflow:hidden;cursor:pointer;box-shadow:var(--shadow);transition:transform .14s ease,border-color .14s ease}
+.card:hover{transform:translateY(-2px);border-color:color-mix(in srgb,var(--acc) 45%,var(--line))}
+.ph{position:relative;aspect-ratio:16/9;background:linear-gradient(100deg,var(--ph1) 30%,var(--ph2) 50%,var(--ph1) 70%);background-size:200% 100%;animation:shimmer 1.4s linear infinite;display:flex;align-items:center;justify-content:center;color:var(--mut);font-size:12px}
+.ph.ok{animation:none;background:var(--ph1)}
+.ph.bad{animation:none;background:var(--ph1)}
+.ph.bad::after{content:"无法预览"}
+.ph img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block;opacity:0;transition:opacity .2s}
+.ph.ok img{opacity:1}
+@keyframes shimmer{from{background-position:200% 0}to{background-position:-200% 0}}
+.dur{position:absolute;right:6px;bottom:6px;background:rgba(0,0,0,.72);color:#fff;font-size:11px;padding:1px 6px;border-radius:5px}
+.ext{position:absolute;left:6px;top:6px;background:rgba(0,0,0,.55);color:#fff;font-size:10px;padding:1px 5px;border-radius:4px;text-transform:uppercase;letter-spacing:.4px}
+.t{padding:9px 11px 0;font-size:13px;line-height:1.4;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;word-break:break-all}
+.m{padding:5px 11px 11px;color:var(--mut);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#empty{color:var(--mut);text-align:center;padding:70px 0}
+#sentinel{height:1px}
+
+/* ---------- 播放器 ---------- */
+#modal{position:fixed;inset:0;z-index:20;background:rgba(0,0,0,.95);display:none;flex-direction:column}
+#modal.show{display:flex}
+#bar{display:flex;align-items:center;gap:10px;padding:10px 16px;color:#fff}
+#ptitle{flex:1;min-width:0;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#psub{color:#b9bec7;font-size:12px;white-space:nowrap}
+#bar button{background:rgba(255,255,255,.14);color:#fff;border:0;border-radius:8px;padding:6px 12px}
+#bar button:hover{background:rgba(255,255,255,.26)}
+#player{flex:1;min-height:0;width:100%;background:#000}
+#pmsg{color:#ffb4b4;text-align:center;padding:8px;display:none}
+#phint{color:#8b9099;text-align:center;font-size:12px;padding:2px 0 10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* ---------- 缓存管理 ---------- */
+#cpanel{position:fixed;inset:0;z-index:30;background:rgba(10,12,16,.55);display:none;align-items:center;justify-content:center;padding:24px}
+#cpanel.show{display:flex}
+.cbox{width:100%;max-width:740px;max-height:86vh;display:flex;flex-direction:column;background:var(--panel);border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow)}
+.chead{display:flex;align-items:center;gap:10px;padding:16px 20px 6px}
+.chead h3{margin:0;font-size:16px;font-weight:650;flex:1}
+.cpath{padding:0 20px 12px;color:var(--mut);font-size:12px;word-break:break-all}
+.clist{flex:1;min-height:0;overflow:auto;padding:0 12px 4px}
+.crow{display:flex;align-items:center;gap:8px;padding:12px 10px;border-top:1px solid var(--line)}
+.crow:first-child{border-top:0}
+.cinfo{flex:1;min-width:0}
+.cname{font-weight:600;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.tag{font-size:11px;font-weight:400;color:var(--acc);background:color-mix(in srgb,var(--acc) 14%,transparent);padding:1px 8px;border-radius:20px}
+.tag.off{color:var(--mut);background:var(--chip)}
+.croot{color:var(--mut);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cmeta{color:var(--mut);font-size:12px;margin-top:2px}
+.cbtn{border:1px solid var(--line);background:var(--panel);border-radius:9px;padding:6px 11px;font-size:13px;white-space:nowrap}
+.cbtn:hover{background:var(--hover)}
+.cbtn.danger{color:#e5484d}
+.cbtn.danger:hover{background:color-mix(in srgb,#e5484d 12%,transparent)}
+.cbtn.armed{background:#e5484d;color:#fff;border-color:transparent}
+.cbtn:disabled{opacity:.6;cursor:default}
+.cempty{color:var(--mut);text-align:center;padding:34px 0}
+.cfoot{display:flex;align-items:center;gap:10px;padding:12px 20px 16px;border-top:1px solid var(--line)}
+.cfoot .sp{flex:1}
+#recent{margin-top:14px;border-top:1px solid var(--line);padding-top:12px}
+.rhead{color:var(--mut);font-size:12px;margin-bottom:4px;display:flex;align-items:center}
+.rhead .sp{flex:1}
+.rrow{display:flex;align-items:center;gap:9px;padding:8px 10px;border-radius:9px;cursor:pointer}
+.rrow:hover{background:var(--hover)}
+.rname{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rmeta{color:var(--mut);font-size:12px;white-space:nowrap}
+
+@media (max-width:860px){
+  .body{flex-direction:column}
+  #side{width:100%;max-height:200px;border-right:0;border-bottom:1px solid var(--line)}
+  .tools input{width:150px}
+  .brand h1{max-width:46vw}
+}
+</style>
+</head>
+<body>
+
+<!-- 启动页 -->
+<section id="launch">
+  <div class="lcard">
+    <div class="logo"><svg viewBox="0 0 24 24"><path d="M8 5l12 7-12 7z"/></svg></div>
+    <h2>视频导览</h2>
+    <p class="sub">选一个存放视频的文件夹，自动生成可以浏览、搜索、点开就播的视频墙。</p>
+    <div class="field">
+      <input id="path" placeholder="例如 D:\Videos" spellcheck="false" autocomplete="off">
+      <button class="btn" id="browse">浏览…</button>
+    </div>
+    <div id="picker" class="hide">
+      <div class="phead">
+        <span id="pcur"></span>
+        <button class="link" id="pup">上一级</button>
+      </div>
+      <div id="plist"></div>
+      <button class="btn primary" id="puse">使用这个文件夹</button>
+    </div>
+    <button class="btn primary" id="go">开始导览</button>
+    <div id="lerr"></div>
+    <div id="recent" class="hide">
+      <div class="rhead"><span>之前看过的文件夹</span><span class="sp"></span><button class="link" id="copen2">缓存管理</button></div>
+      <div id="rlist"></div>
+    </div>
+    <div class="lfoot">
+      <span>只在本机运行 · 文件不会上传到任何地方</span>
+      <button class="link" id="quit1">退出软件</button>
+    </div>
+    <div class="by" style="margin-top:12px;text-align:center">由 <b>Alicetanker</b> 制作</div>
+  </div>
+</section>
+
+<!-- 导览页 -->
+<section id="gallery" class="hide">
+  <header class="top">
+    <div class="brand">
+      <div class="logo"><svg viewBox="0 0 24 24"><path d="M8 5l12 7-12 7z"/></svg></div>
+      <h1 id="title">视频导览</h1>
+      <span id="count"></span>
+      <span id="progress"></span>
+    </div>
+    <div class="tools">
+      <input id="q" placeholder="搜索文件名或文件夹…" autocomplete="off">
+      <select id="sort">
+        <option value="dir">按文件夹</option>
+        <option value="name">按名称</option>
+        <option value="time">按修改时间</option>
+        <option value="size">按大小</option>
+        <option value="dur">按时长</option>
+      </select>
+      <button class="btn" id="refresh">刷新</button>
+      <button class="btn" id="caches">缓存</button>
+      <button class="btn" id="switch">切换文件夹</button>
+      <button class="btn" id="quit2">退出</button>
+    </div>
+  </header>
+  <div class="body">
+    <aside id="side">
+      <div class="sidehead">文件夹</div>
+      <div id="tree"></div>
+    </aside>
+    <main>
+      <div id="grid"></div>
+      <div id="empty" class="hide">这里没有视频</div>
+      <div id="sentinel"></div>
+    </main>
+  </div>
+</section>
+
+<div id="modal">
+  <div id="bar">
+    <span id="ptitle"></span>
+    <span id="psub"></span>
+    <button id="prev">上一个</button>
+    <button id="next">下一个</button>
+    <button id="close">关闭</button>
+  </div>
+  <video id="player" controls></video>
+  <div id="pmsg"></div>
+  <div id="phint">← → 快退 / 快进 5 秒　·　Ctrl + ← → 上一个 / 下一个　·　Esc 关闭　·　由 <b style="color:#e8eaee;font-weight:600">Alicetanker</b> 制作</div>
+</div>
+
+<!-- 缓存管理 -->
+<div id="cpanel">
+  <div class="cbox">
+    <div class="chead">
+      <h3>缓存管理</h3>
+      <button class="cbtn" id="cclose">关闭</button>
+    </div>
+    <div class="cpath" id="cbase"></div>
+    <div class="clist" id="clist"></div>
+    <div class="cfoot">
+      <span class="by">由 <b>Alicetanker</b> 制作</span>
+      <span class="sp"></span>
+      <button class="cbtn danger" id="cclear">清空全部</button>
+    </div>
+  </div>
+</div>
+
+<div id="corner" class="hide">由 <b>Alicetanker</b> 制作</div>
+
+<script>
+const $ = s => document.querySelector(s);
+const BATCH = 60;
+const S = { items: [], view: [], dir: '', q: '', sort: 'dir', cur: -1, shown: 0, sig: '', toggled: new Set(), cached: 0, total: 0, title: '', root: '', base: '' };
+const cards = new Map();
+
+const fmtSize = n => n >= 1073741824 ? (n/1073741824).toFixed(2)+' GB'
+                 : n >= 1048576 ? (n/1048576).toFixed(1)+' MB' : Math.max(1, Math.round(n/1024))+' KB';
+const fmtDur = s => {
+  if (!s || !isFinite(s)) return '';
+  const t = Math.round(s), h = Math.floor(t/3600), m = Math.floor(t%3600/60), x = t%60;
+  return h ? `${h}:${String(m).padStart(2,'0')}:${String(x).padStart(2,'0')}` : `${m}:${String(x).padStart(2,'0')}`;
+};
+
+/* ---------- 启动页 ---------- */
+function showLaunch(prefill){
+  $('#gallery').classList.add('hide');
+  $('#launch').classList.remove('hide');
+  $('#corner').classList.add('hide');
+  if (prefill !== undefined) $('#path').value = prefill;
+  $('#lerr').textContent = '';
+  $('#path').focus();
+  refreshRecent();
+}
+function showGallery(){
+  $('#launch').classList.add('hide');
+  $('#gallery').classList.remove('hide');
+  $('#corner').classList.remove('hide');
+}
+
+async function start(path){
+  path = (path || '').trim();
+  if (!path) { $('#lerr').textContent = '请先填写或选择一个文件夹'; return; }
+  $('#go').disabled = true; $('#lerr').textContent = '';
+  try {
+    const r = await (await fetch('/api/open', {method:'POST', body:path})).json();
+    if (!r.ok) { $('#lerr').textContent = r.error || '打开失败'; return; }
+    S.dir = ''; S.q = ''; S.sig = ''; $('#q').value = '';
+    await load();
+    showGallery();
+  } catch (e) { $('#lerr').textContent = '无法连接本地服务，请重新启动软件'; }
+  finally { $('#go').disabled = false; }
+}
+$('#go').onclick = () => start($('#path').value);
+$('#path').addEventListener('keydown', e => { if (e.key === 'Enter') start($('#path').value); });
+$('#browse').onclick = () => {
+  const p = $('#picker');
+  if (p.classList.contains('hide')) { p.classList.remove('hide'); browse($('#path').value.trim()); }
+  else p.classList.add('hide');
+};
+
+/* 网页内的文件夹浏览器：服务端列目录，这里点选 */
+let pcur = '', pparent = null;
+async function browse(path){
+  $('#lerr').textContent = '';
+  try {
+    const d = await (await fetch('/api/ls?path=' + encodeURIComponent(path || ''), {cache:'no-store'})).json();
+    if (d.error){ $('#lerr').textContent = d.error; return; }
+    pcur = d.path || ''; pparent = d.parent || null;
+    $('#pcur').textContent = pcur || '选择盘符';
+    $('#pup').classList.toggle('hide', !pparent);
+    $('#puse').disabled = !pcur;
+    if (pcur) $('#path').value = pcur;
+    const box = $('#plist'); box.textContent = '';
+    if (!d.dirs.length){
+      const e = document.createElement('div');
+      e.className = 'prow empty'; e.textContent = '（没有子文件夹）';
+      box.appendChild(e);
+    }
+    for (const it of d.dirs){
+      const el = document.createElement('div');
+      el.className = 'prow';
+      el.innerHTML = '<svg class="ficon" viewBox="0 0 24 24"><path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span class="pname"></span><span class="pcount"></span>';
+      el.querySelector('.pname').textContent = it.name;
+      el.querySelector('.pcount').textContent = it.videos ? it.videos + ' 个视频' : '';
+      el.onclick = () => browse(it.path);
+      box.appendChild(el);
+    }
+  } catch (e) { $('#lerr').textContent = '读取文件夹失败'; }
+}
+$('#pup').onclick = () => browse(pparent || '');
+$('#puse').onclick = () => start(pcur);
+async function quit(){
+  if (!confirm('确定要退出视频导览吗？')) return;
+  try { await fetch('/api/quit', {method:'POST'}); } catch (e) {}
+  document.body.innerHTML = '<div style="padding:60px;text-align:center;color:#6a7280">软件已退出，可以关闭这个页面了。</div>';
+}
+$('#quit1').onclick = quit; $('#quit2').onclick = quit;
+$('#switch').onclick = () => showLaunch(S.root);
+
+/* ---------- 目录树 ---------- */
+function buildTree(){
+  const root = { name:'全部视频', path:'', count:0, children:new Map() };
+  for (const v of S.items){
+    let node = root; node.count++;
+    if (!v.dir) continue;
+    let acc = '';
+    for (const part of v.dir.split('/')){
+      acc = acc ? acc + '/' + part : part;
+      let c = node.children.get(part);
+      if (!c){ c = { name:part, path:acc, count:0, children:new Map() }; node.children.set(part, c); }
+      c.count++; node = c;
+    }
+  }
+  return root;
+}
+function row(n){
+  const el = document.createElement('div');
+  el.className = 'trow' + (S.dir === n.path ? ' on' : '');
+  el.style.paddingLeft = (6 + n.depth*13) + 'px';
+  el.innerHTML = '<span class="caret"></span><svg class="ficon" viewBox="0 0 24 24"><path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span class="tname"></span><span class="tcount"></span>';
+  el.querySelector('.caret').textContent = n.hasKids ? (n.collapsed ? '▸' : '▾') : '';
+  el.querySelector('.tname').textContent = n.name;
+  el.querySelector('.tcount').textContent = n.count;
+  el.title = n.path || '全部视频';
+  el.onclick = e => {
+    if (n.hasKids && e.target.classList.contains('caret')){
+      if (S.toggled.has(n.path)) S.toggled.delete(n.path); else S.toggled.add(n.path);
+      renderTree(); return;
+    }
+    S.dir = n.path;
+    const parts = n.path ? n.path.split('/') : [];
+    for (let i = 1; i < parts.length; i++){          // 选中深层文件夹时，把上级逐层展开
+      const p = parts.slice(0, i).join('/');
+      if ((i + 1 >= 2) !== S.toggled.has(p)) S.toggled.add(p);
+    }
+    renderTree(); apply();
+  };
+  return el;
+}
+function renderTree(){
+  const root = buildTree();
+  const box = $('#tree'); box.textContent = '';
+  box.appendChild(row({ name:'全部视频', path:'', count:root.count, depth:0, hasKids:false }));
+  const walk = (node, depth) => {
+    const kids = [...node.children.values()].sort((a,b) => a.name.localeCompare(b.name, 'zh'));
+    for (const k of kids){
+      const hasKids = k.children.size > 0;
+      const collapsed = hasKids && ((depth >= 2) !== S.toggled.has(k.path));
+      box.appendChild(row({ name:k.name, path:k.path, count:k.count, depth, hasKids, collapsed }));
+      if (hasKids && !collapsed) walk(k, depth + 1);
+    }
+  };
+  walk(root, 1);
+}
+
+/* ---------- 网格 ---------- */
+function fill(el, v){
+  const d = fmtDur(v.dur), de = el.querySelector('.dur');
+  de.textContent = d; de.style.display = d ? '' : 'none';
+  const parts = [v.dir || '根目录', fmtSize(v.size)];
+  if (v.w) parts.push(v.w + '×' + v.h);
+  el.querySelector('.m').textContent = parts.join(' · ');
+  el.title = (v.dir ? v.dir + '/' : '') + v.name;
+}
+function card(v){
+  const el = document.createElement('div');
+  el.className = 'card';
+  el.innerHTML = '<div class="ph"><img loading="lazy" alt=""><span class="ext"></span><span class="dur"></span></div><div class="t"></div><div class="m"></div>';
+  const ph = el.querySelector('.ph'), img = el.querySelector('img');
+  el.querySelector('.t').textContent = v.name;
+  el.querySelector('.ext').textContent = v.ext;
+  if (v.fail){
+    ph.classList.add('bad');
+  } else if (v.thumb){
+    img.onload = () => ph.classList.add('ok');
+    img.src = '/t/' + v.id;
+  } else {
+    enqueue({ v, el, img, ph });
+  }
+  el.onclick = () => open(v.id);
+  fill(el, v);
+  cards.set(v.id, el);
+  return el;
+}
+function more(){
+  if (S.shown >= S.view.length) return;
+  const frag = document.createDocumentFragment();
+  for (const v of S.view.slice(S.shown, S.shown + BATCH)) frag.appendChild(card(v));
+  S.shown += BATCH;
+  $('#grid').appendChild(frag);
+}
+function apply(){
+  const kw = S.q.trim().toLowerCase();
+  S.view = S.items.filter(v => {
+    if (S.dir && !(v.dir === S.dir || v.dir.startsWith(S.dir + '/'))) return false;
+    if (kw && !(v.name.toLowerCase().includes(kw) || v.dir.toLowerCase().includes(kw))) return false;
+    return true;
+  });
+  const cmp = {
+    dir:  (a,b) => a.dir.localeCompare(b.dir,'zh') || a.name.localeCompare(b.name,'zh'),
+    name: (a,b) => a.name.localeCompare(b.name,'zh'),
+    time: (a,b) => b.mtime - a.mtime,
+    size: (a,b) => b.size - a.size,
+    dur:  (a,b) => (b.dur||0) - (a.dur||0),
+  }[S.sort];
+  S.view.sort(cmp);
+  $('#grid').textContent = ''; cards.clear(); S.shown = 0;
+  $('#empty').classList.toggle('hide', S.view.length > 0);
+  $('#count').textContent = S.view.length === S.items.length ? `${S.items.length} 个视频` : `${S.view.length} / ${S.items.length} 个视频`;
+  more();
+}
+function updateProgress(){
+  const pending = S.items.reduce((n, v) => n + (v.thumb || v.fail ? 0 : 1), 0);
+  $('#progress').textContent = pending ? `缩略图 ${S.cached}/${S.total}` : '';
+}
+
+/* ---------- 缩略图：由浏览器自己解码抽帧，再回传缓存 ---------- */
+const queue = []; let running = 0; const MAX = 4;
+function enqueue(job){ queue.push(job); pump(); }
+function pump(){
+  while (running < MAX && queue.length){
+    const job = queue.shift(); running++;
+    genThumb(job.v).then(r => {
+      if (r){
+        job.img.onload = () => job.ph.classList.add('ok');
+        job.img.src = r.url;
+        job.v.dur = r.dur; job.v.w = r.w; job.v.h = r.h; job.v.thumb = true;
+        S.cached++; updateProgress();
+        const el = cards.get(job.v.id); if (el) fill(el, job.v);
+      } else {
+        job.v.fail = true;
+        job.ph.classList.add('bad');
+        fetch('/api/thumb/' + job.v.id + '?fail=1', {method:'POST', body:'x'}).catch(()=>{});
+        updateProgress();
+      }
+    }).finally(() => { running--; pump(); });
+  }
+}
+/* 抽帧策略：只在 seek 完成后取帧（首帧往往是黑场），
+   依次尝试 12% / 35% / 60% / 85% 处，逐帧测亮度和对比度，
+   遇到黑场或纯色帧就换下一个时间点；全片都黑才退而求其次用最亮的一帧。 */
+function genThumb(v){
+  return new Promise(res => {
+    const vid = document.createElement('video');
+    vid.muted = true; vid.preload = 'auto'; vid.playsInline = true;
+    let done = false, timer = null, seekTimer = null, best = null, token = 0, ci = 0;
+
+    const finish = r => {
+      if (done) return; done = true;
+      clearTimeout(timer); clearTimeout(seekTimer);
+      vid.removeAttribute('src'); vid.load();
+      res(r);
+    };
+    timer = setTimeout(() => finish(best ? best.result : null), 30000);
+
+    const probe = document.createElement('canvas');
+    probe.width = 32; probe.height = 18;
+    const pctx = probe.getContext('2d', { willReadFrequently: true });
+
+    const cands = [];
+    const plan = () => {
+      const d = vid.duration;
+      let f;
+      if (!isFinite(d) || d < 1.5) f = [0];
+      else if (d < 8) f = [0.25, 0.6];
+      else f = [0.12, 0.35, 0.6, 0.85];
+      const dur = isFinite(d) ? d : 0;
+      for (const x of f) cands.push(Math.max(0, Math.min(x * dur, Math.max(0, dur - 0.2))));
+    };
+
+    const save = (b, r) =>
+      fetch('/api/thumb/' + v.id + '?dur=' + r.dur.toFixed(2) + '&w=' + r.w + '&h=' + r.h,
+            { method: 'POST', body: b }).catch(() => {});
+
+    const next = () => {
+      if (done) return;
+      ci++;
+      if (ci >= cands.length){ finish(best ? best.result : null); return; }
+      seekTo();
+    };
+
+    const capture = tk => {
+      if (done || tk !== token) return;
+      clearTimeout(seekTimer);
+      const w = vid.videoWidth, h = vid.videoHeight;
+      if (!w || !h){ next(); return; }
+      const dur = isFinite(vid.duration) ? vid.duration : 0;
+
+      // 缩小采样，算平均亮度与标准差，判断是不是黑场 / 纯色帧
+      pctx.drawImage(vid, 0, 0, 32, 18);
+      const px = pctx.getImageData(0, 0, 32, 18).data;
+      let s = 0, s2 = 0, n = 0;
+      for (let i = 0; i < px.length; i += 4){
+        const l = 0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2];
+        s += l; s2 += l * l; n++;
+      }
+      const mean = s / n;
+      const sd = Math.sqrt(Math.max(0, s2 / n - mean * mean));
+      const good = mean >= 22 && sd >= 4;
+
+      const cw = 480, ch = Math.max(2, Math.round(cw * h / w));
+      const c = document.createElement('canvas'); c.width = cw; c.height = ch;
+      c.getContext('2d').drawImage(vid, 0, 0, cw, ch);
+      c.toBlob(b => {
+        if (done || tk !== token) return;
+        if (!b){ finish(best ? best.result : null); return; }
+        const result = { url: URL.createObjectURL(b), dur, w, h };
+        if (good){ save(b, result); finish(result); return; }
+        if (!best || mean > best.mean) best = { mean, result, blob: b };
+        if (ci + 1 >= cands.length){ save(best.blob, best.result); finish(best.result); }
+        else next();
+      }, 'image/jpeg', 0.72);
+    };
+
+    const seekTo = () => {
+      const tk = ++token;
+      clearTimeout(seekTimer);
+      seekTimer = setTimeout(() => { if (!done && tk === token) next(); }, 8000);
+      const onFrame = () => {
+        // 等这一帧真正解码出来（setTimeout 轮询，切到后台标签页也不会卡死）
+        let n = 0;
+        const tick = () => {
+          if (done || tk !== token) return;
+          n++;
+          if ((vid.readyState >= 2 && n >= 3) || n > 40) capture(tk);
+          else setTimeout(tick, 40);
+        };
+        setTimeout(tick, 40);
+      };
+      const t = cands[ci];
+      if (t === 0 && vid.readyState >= 2 && !vid.seeking){ onFrame(); return; }
+      vid.addEventListener('seeked', () => { if (tk === token) onFrame(); }, { once: true });
+      try { vid.currentTime = t; } catch (e) { next(); }
+    };
+
+    vid.addEventListener('loadedmetadata', () => { plan(); seekTo(); });
+    vid.addEventListener('error', () => finish(best ? best.result : null));
+    vid.src = '/v/' + v.id;
+  });
+}
+
+/* ---------- 数据 ---------- */
+async function load(){
+  const d = await (await fetch('/api/list', {cache:'no-store'})).json();
+  S.items = d.items || [];
+  S.total = d.total || 0; S.cached = d.cached || 0;
+  S.title = d.title || '视频导览'; S.root = d.root || '';
+  $('#title').textContent = S.title; $('#title').title = S.root; document.title = S.title;
+  updateProgress();
+  const sig = S.items.map(v => v.id).join(',');
+  if (sig !== S.sig){ S.sig = sig; renderTree(); apply(); }
+  else { for (const v of S.view){ const el = cards.get(v.id); if (el) fill(el, v); } }
+  return d;
+}
+async function loop(){
+  let wait = 30000;
+  try { await load(); } catch (e) { wait = 5000; }
+  setTimeout(loop, wait);
+}
+
+/* ---------- 播放器 ---------- */
+const player = $('#player');
+function open(id){
+  const i = S.view.findIndex(v => v.id === id);
+  if (i < 0) return;
+  S.cur = i;
+  const v = S.view[i];
+  $('#ptitle').textContent = v.name;
+  $('#psub').textContent = fmtSize(v.size) + (v.w ? ' · ' + v.w + '×' + v.h : '');
+  $('#pmsg').style.display = 'none';
+  player.src = '/v/' + v.id;
+  $('#modal').classList.add('show');
+  document.body.style.overflow = 'hidden';
+  player.play().catch(() => {});
+}
+function close(){
+  player.pause(); player.removeAttribute('src'); player.load();
+  $('#modal').classList.remove('show');
+  document.body.style.overflow = '';
+  S.cur = -1;
+}
+function step(d){ const i = S.cur + d; if (i >= 0 && i < S.view.length) open(S.view[i].id); }
+function seekBy(d){
+  const dur = player.duration;
+  if (!isFinite(dur) || dur <= 0) return;
+  player.currentTime = Math.max(0, Math.min(dur, player.currentTime + d));
+}
+player.addEventListener('error', () => {
+  const m = $('#pmsg'); m.textContent = '浏览器无法播放这个视频'; m.style.display = 'block';
+});
+$('#close').onclick = close;
+$('#prev').onclick = () => step(-1);
+$('#next').onclick = () => step(1);
+$('#prev').title = '上一个（Ctrl + ←）';
+$('#next').title = '下一个（Ctrl + →）';
+$('#modal').addEventListener('click', e => { if (e.target === $('#modal')) close(); });
+document.addEventListener('keydown', e => {
+  if ($('#cpanel').classList.contains('show')){
+    if (e.key === 'Escape') $('#cpanel').classList.remove('show');
+    return;
+  }
+  if (S.cur >= 0){
+    if (e.key === 'Escape'){ close(); }
+    else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight'){
+      e.preventDefault();
+      const d = e.key === 'ArrowLeft' ? -1 : 1;
+      if (e.ctrlKey || e.metaKey) step(d);   // Ctrl + 左右：切换上下个视频
+      else seekBy(d * 5);                    // 左右键：快退 / 快进 5 秒
+    }
+  } else if (e.key === '/' && document.activeElement !== $('#q')) {
+    e.preventDefault(); $('#q').focus();
+  }
+});
+
+/* ---------- 缓存管理 ---------- */
+const fmtTime = t => {
+  if (!t) return '未知时间';
+  const d = new Date(t * 1000), p = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+};
+async function fetchCaches(){
+  try { return await (await fetch('/api/caches', {cache:'no-store'})).json(); }
+  catch (e) { return []; }
+}
+const galleryOn = () => !$('#gallery').classList.contains('hide');
+
+function crow(c){
+  const el = document.createElement('div');
+  el.className = 'crow';
+  el.innerHTML = '<div class="cinfo"><div class="cname"></div><div class="croot"></div><div class="cmeta"></div></div>';
+  const name = el.querySelector('.cname');
+  name.textContent = c.title || c.id;
+  const tag = (t, cls) => { const s = document.createElement('span'); s.className = 'tag' + (cls ? ' ' + cls : ''); s.textContent = t; name.appendChild(s); };
+  if (c.current) tag('正在使用');
+  if (!c.exists) tag('文件夹不在了', 'off');
+  const root = el.querySelector('.croot');
+  root.textContent = c.root || '（认不出是哪个文件夹了）';
+  root.title = c.root || '';
+  el.querySelector('.cmeta').textContent =
+    `${c.videos} 个视频 · ${c.thumbs} 张缩略图 · 占用 ${fmtSize(c.size)} · 最后使用 ${fmtTime(c.last)}`;
+
+  if (c.exists){
+    const b = document.createElement('button');
+    b.className = 'cbtn'; b.textContent = '打开导览';
+    b.onclick = () => { $('#cpanel').classList.remove('show'); start(c.root); };
+    el.appendChild(b);
+  }
+  const o = document.createElement('button');
+  o.className = 'cbtn'; o.textContent = '缓存位置';
+  o.onclick = () => fetch('/api/cache/open', {method:'POST', body:c.id}).catch(()=>{});
+  el.appendChild(o);
+
+  // 删除要点两次：第一次只是"上膛"，4 秒内再点一次才真删
+  const d = document.createElement('button');
+  d.className = 'cbtn danger'; d.textContent = '删除';
+  let armed = null;
+  const disarm = () => { clearTimeout(armed); armed = null; d.textContent = '删除'; d.classList.remove('armed'); };
+  d.onclick = async () => {
+    if (!armed){
+      d.textContent = '确定删除？'; d.classList.add('armed');
+      armed = setTimeout(disarm, 4000);
+      return;
+    }
+    disarm(); d.disabled = true; d.textContent = '删除中…';
+    const r = await (await fetch('/api/cache/del', {method:'POST', body:c.id})).json().catch(() => ({ok:false, error:'删除失败'}));
+    if (!r.ok){ d.disabled = false; d.textContent = '删除'; alert(r.error || '删除失败'); return; }
+    S.sig = '';                       // 强制整页重画，被删掉的缩略图会重新生成
+    await openCaches();
+    if (galleryOn()) await load();
+    refreshRecent();
+  };
+  el.appendChild(d);
+  return el;
+}
+
+async function openCaches(){
+  const list = await fetchCaches();
+  $('#cbase').textContent = '索引和缩略图保存在：' + (S.base || '软件目录下的"缓存"文件夹') + '　每个视频文件夹各占一份。';
+  const box = $('#clist'); box.textContent = '';
+  if (!list.length){
+    const e = document.createElement('div');
+    e.className = 'cempty'; e.textContent = '还没有任何缓存。打开一个视频文件夹后会自动生成。';
+    box.appendChild(e);
+  }
+  for (const c of list) box.appendChild(crow(c));
+  $('#cclear').classList.toggle('hide', !list.length);
+  $('#cpanel').classList.add('show');
+}
+$('#caches').onclick = openCaches;
+$('#copen2').onclick = openCaches;
+$('#cclose').onclick = () => $('#cpanel').classList.remove('show');
+$('#cpanel').addEventListener('click', e => { if (e.target === $('#cpanel')) $('#cpanel').classList.remove('show'); });
+$('#cclear').onclick = async () => {
+  const b = $('#cclear');
+  if (b.dataset.armed !== '1'){
+    b.dataset.armed = '1'; b.textContent = '确定清空全部？'; b.classList.add('armed');
+    setTimeout(() => { b.dataset.armed = ''; b.textContent = '清空全部'; b.classList.remove('armed'); }, 4000);
+    return;
+  }
+  b.dataset.armed = ''; b.textContent = '清空全部'; b.classList.remove('armed');
+  await fetch('/api/cache/clear', {method:'POST'}).catch(()=>{});
+  S.sig = '';
+  await openCaches();
+  if (galleryOn()) await load();
+  refreshRecent();
+};
+
+/* 启动页：之前看过的文件夹，点一下直接回去 */
+async function refreshRecent(){
+  const list = (await fetchCaches()).filter(c => c.exists);
+  const box = $('#rlist'); box.textContent = '';
+  $('#recent').classList.toggle('hide', !list.length);
+  for (const c of list.slice(0, 6)){
+    const el = document.createElement('div');
+    el.className = 'rrow';
+    el.innerHTML = '<svg class="ficon" viewBox="0 0 24 24"><path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span class="rname"></span><span class="rmeta"></span>';
+    el.querySelector('.rname').textContent = c.title || c.root;
+    el.title = c.root;
+    el.querySelector('.rmeta').textContent = `${c.videos} 个视频 · ${fmtSize(c.size)}`;
+    el.onclick = () => start(c.root);
+    box.appendChild(el);
+  }
+}
+
+/* ---------- 交互 ---------- */
+$('#q').addEventListener('input', e => { S.q = e.target.value; apply(); });
+$('#sort').addEventListener('change', e => { S.sort = e.target.value; apply(); });
+$('#refresh').onclick = () => load();
+new IntersectionObserver(es => { if (es[0].isIntersecting) more(); }, {rootMargin:'800px'}).observe($('#sentinel'));
+
+/* ---------- 启动 ---------- */
+(async () => {
+  try {
+    const st = await (await fetch('/api/state', {cache:'no-store'})).json();
+    S.base = st.base || '';
+    if (st.root){ await load(); showGallery(); }
+    else showLaunch(st.last || '');
+  } catch (e) { showLaunch(''); }
+  setTimeout(loop, 30000);
+})();
+</script>
+</body>
+</html>
