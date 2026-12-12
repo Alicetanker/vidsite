@@ -60,9 +60,31 @@ struct Meta {
     h: u32,
 }
 
+/// 每个文件夹的统计。
+/// items = 该文件夹**本层直接**看得见的元素个数（文件 + 子文件夹，子文件夹只算 1 个）；
+/// size / videos = 含子文件夹的累计值，"按大小排序"和 Windows 资源管理器里看到的文件夹属性一致。
+#[derive(Clone, Default, Serialize, Deserialize)]
+struct DirStat {
+    #[serde(default)]
+    path: String,
+    #[serde(default)]
+    items: u64,
+    #[serde(default)]
+    size: u64,
+    #[serde(default)]
+    videos: u64,
+}
+
+/// 一次扫描的结果：视频清单 + 各文件夹统计。
+#[derive(Default)]
+struct Snap {
+    items: Vec<Video>,
+    dirs: Vec<DirStat>,
+}
+
 struct State {
     root: Mutex<Option<PathBuf>>,
-    items: Mutex<Arc<Vec<Video>>>,
+    items: Mutex<Arc<Snap>>,
     scan_at: Mutex<Instant>,
     meta: Mutex<HashMap<String, Meta>>,
     thumbs: Mutex<HashSet<String>>,
@@ -148,18 +170,28 @@ struct CacheOut {
     current: bool,
 }
 
-fn scan(root: &Path) -> Vec<Video> {
-    let mut out = Vec::new();
-    walk(root, root, &mut out, 0);
-    out.sort_by(|a, b| {
+fn scan(root: &Path) -> Snap {
+    let mut items = Vec::new();
+    let mut dirs = Vec::new();
+    walk(root, "", &mut items, &mut dirs, 0);
+    items.sort_by(|a, b| {
         a.dir
             .cmp(&b.dir)
             .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
     });
-    out
+    dirs.sort_by(|a, b| a.path.cmp(&b.path));
+    Snap { items, dirs }
 }
 
-fn walk(root: &Path, dir: &Path, out: &mut Vec<Video>, depth: usize) {
+/// 遍历目录树，顺带统计每个文件夹的元素数、大小与视频数。
+/// `rel` 是当前目录相对主文件夹的路径（用 `/` 分隔，根目录为空串）。
+fn walk(
+    dir: &Path,
+    rel: &str,
+    out: &mut Vec<Video>,
+    dirs: &mut Vec<DirStat>,
+    depth: usize,
+) {
     if depth > 24 {
         return;
     }
@@ -167,6 +199,12 @@ fn walk(root: &Path, dir: &Path, out: &mut Vec<Video>, depth: usize) {
         Ok(r) => r,
         Err(_) => return,
     };
+    // 本层直接看得见的元素：文件 + 子文件夹（子文件夹只算 1 个）
+    let mut own_items = 0u64;
+    // 本层直属文件的大小与视频数
+    let (mut own_size, mut own_videos) = (0u64, 0u64);
+    // 含子文件夹的累计值
+    let (mut all_size, mut all_videos) = (0u64, 0u64);
     for e in rd.flatten() {
         let name = e.file_name().to_string_lossy().to_string();
         if name.starts_with('.') {
@@ -179,9 +217,30 @@ fn walk(root: &Path, dir: &Path, out: &mut Vec<Video>, depth: usize) {
         let path = e.path();
         if ft.is_dir() {
             if !SKIP_DIRS.contains(&name.to_lowercase().as_str()) {
-                walk(root, &path, out, depth + 1);
+                own_items += 1;
+                let child_rel = if rel.is_empty() {
+                    name.clone()
+                } else {
+                    format!("{}/{}", rel, name)
+                };
+                let before = dirs.len();
+                walk(&path, &child_rel, out, dirs, depth + 1);
+                // 子文件夹把自己的统计放在最后一条，把它汇总进来。
+                // 没新增条目说明这个子目录读不了（权限/超深），不能把上一条的数再算一遍。
+                if dirs.len() > before {
+                    if let Some(child) = dirs.last() {
+                        all_size += child.size;
+                        all_videos += child.videos;
+                    }
+                }
             }
         } else if ft.is_file() {
+            let md = match e.metadata() {
+                Ok(m) => m,
+                Err(_) => continue,
+            };
+            own_items += 1;
+            own_size += md.len();
             let ext = match path.extension() {
                 Some(x) => x.to_string_lossy().to_lowercase(),
                 None => continue,
@@ -189,15 +248,7 @@ fn walk(root: &Path, dir: &Path, out: &mut Vec<Video>, depth: usize) {
             if !EXTS.contains(&ext.as_str()) {
                 continue;
             }
-            let md = match e.metadata() {
-                Ok(m) => m,
-                Err(_) => continue,
-            };
-            let rel = path.strip_prefix(root).unwrap_or(&path);
-            let dir_rel = rel
-                .parent()
-                .map(|p| p.to_string_lossy().replace('\\', "/"))
-                .unwrap_or_default();
+            own_videos += 1;
             let mtime = md
                 .modified()
                 .ok()
@@ -208,7 +259,7 @@ fn walk(root: &Path, dir: &Path, out: &mut Vec<Video>, depth: usize) {
                 id: format!("{:016x}", fnv1a(&path.to_string_lossy())),
                 path,
                 name,
-                dir: dir_rel,
+                dir: rel.to_string(),
                 size: md.len(),
                 mtime,
                 ext,
@@ -220,6 +271,14 @@ fn walk(root: &Path, dir: &Path, out: &mut Vec<Video>, depth: usize) {
             });
         }
     }
+    all_size += own_size;
+    all_videos += own_videos;
+    dirs.push(DirStat {
+        path: rel.to_string(),
+        items: own_items,
+        size: all_size,
+        videos: all_videos,
+    });
 }
 
 impl State {
@@ -331,16 +390,16 @@ impl State {
         *self.sig.lock().unwrap() = 0;
 
         *self.root.lock().unwrap() = Some(p);
-        *self.items.lock().unwrap() = Arc::new(Vec::new());
+        *self.items.lock().unwrap() = Arc::new(Snap::default());
         *self.scan_at.lock().unwrap() = Instant::now() - Duration::from_secs(60);
     }
 
     /// 当前目录的扫描结果；距上次扫描超过 3 秒就重新扫一遍，
     /// 所以往文件夹里新放视频，刷新页面就能看到。
-    fn snapshot(&self) -> Arc<Vec<Video>> {
+    fn snapshot(&self) -> Arc<Snap> {
         let root = match self.root.lock().unwrap().clone() {
             Some(r) => r,
-            None => return Arc::new(Vec::new()),
+            None => return Arc::new(Snap::default()),
         };
         let mut at = self.scan_at.lock().unwrap();
         if at.elapsed() < Duration::from_secs(3) {
@@ -348,9 +407,9 @@ impl State {
         }
         let dir = self.cur_dir();
         let fresh = if fs::read_dir(&root).is_ok() {
-            let v = scan(&root);
-            self.save_index(&dir, &v);
-            Arc::new(v)
+            let s = scan(&root);
+            self.save_index(&dir, &s);
+            Arc::new(s)
         } else {
             // 文件夹暂时读不到（比如移动硬盘拔了）：退回上次落盘的索引
             Arc::new(self.load_index(&dir))
@@ -361,10 +420,16 @@ impl State {
     }
 
     /// 索引快照：内容有变化才重写，顺带刷新 info.json 里的数量和最后使用时间。
-    fn save_index(&self, dir: &Path, items: &[Video]) {
+    fn save_index(&self, dir: &Path, snap: &Snap) {
         let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-        for v in items {
+        for v in &snap.items {
             for b in format!("{}|{}|{};", v.id, v.size, v.mtime).bytes() {
+                h ^= b as u64;
+                h = h.wrapping_mul(0x0000_0100_0000_01b3);
+            }
+        }
+        for d in &snap.dirs {
+            for b in format!("{}|{}|{};", d.path, d.items, d.size).bytes() {
                 h ^= b as u64;
                 h = h.wrapping_mul(0x0000_0100_0000_01b3);
             }
@@ -378,7 +443,7 @@ impl State {
         }
         let list: Vec<IndexItem> = {
             let meta = self.meta.lock().unwrap();
-            items
+            snap.items
                 .iter()
                 .map(|v| {
                     let m = meta.get(&self.key(v)).copied().unwrap_or_default();
@@ -403,6 +468,12 @@ impl State {
                 let _ = fs::rename(&tmp, dir.join("index.json"));
             }
         }
+        if let Ok(s) = serde_json::to_string(&snap.dirs) {
+            let tmp = dir.join("dirs.json.tmp");
+            if fs::write(&tmp, s).is_ok() {
+                let _ = fs::rename(&tmp, dir.join("dirs.json"));
+            }
+        }
         if let Ok(s) = fs::read_to_string(dir.join("info.json")) {
             if let Ok(mut info) = serde_json::from_str::<Info>(&s) {
                 info.videos = list.len();
@@ -414,32 +485,37 @@ impl State {
         }
     }
 
-    fn load_index(&self, dir: &Path) -> Vec<Video> {
-        let s = match fs::read_to_string(dir.join("index.json")) {
-            Ok(s) => s,
-            Err(_) => return Vec::new(),
+    fn load_index(&self, dir: &Path) -> Snap {
+        let items = match fs::read_to_string(dir.join("index.json")) {
+            Ok(s) => serde_json::from_str::<Vec<IndexItem>>(&s)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|i| Video {
+                    id: i.id,
+                    path: PathBuf::from(i.path),
+                    name: i.name,
+                    dir: i.dir,
+                    size: i.size,
+                    mtime: i.mtime,
+                    ext: i.ext,
+                    dur: i.dur,
+                    w: i.w,
+                    h: i.h,
+                    thumb: false,
+                    fail: false,
+                })
+                .collect(),
+            Err(_) => Vec::new(),
         };
-        let list: Vec<IndexItem> = serde_json::from_str(&s).unwrap_or_default();
-        list.into_iter()
-            .map(|i| Video {
-                id: i.id,
-                path: PathBuf::from(i.path),
-                name: i.name,
-                dir: i.dir,
-                size: i.size,
-                mtime: i.mtime,
-                ext: i.ext,
-                dur: i.dur,
-                w: i.w,
-                h: i.h,
-                thumb: false,
-                fail: false,
-            })
-            .collect()
+        let dirs = fs::read_to_string(dir.join("dirs.json"))
+            .ok()
+            .and_then(|s| serde_json::from_str::<Vec<DirStat>>(&s).ok())
+            .unwrap_or_default();
+        Snap { items, dirs }
     }
 
     fn find(&self, id: &str) -> Option<Video> {
-        self.snapshot().iter().find(|v| v.id == id).cloned()
+        self.snapshot().items.iter().find(|v| v.id == id).cloned()
     }
 }
 
@@ -793,6 +869,7 @@ struct ListOut {
     total: usize,
     cached: usize,
     items: Vec<Video>,
+    dirs: Vec<DirStat>,
 }
 
 fn handle(st: &Arc<State>, mut req: Request) {
@@ -897,6 +974,7 @@ fn handle(st: &Arc<State>, mut req: Request) {
             let fails = st.fails.lock().unwrap();
             let mut cached = 0usize;
             let items: Vec<Video> = snap
+                .items
                 .iter()
                 .map(|v| {
                     let mut v = v.clone();
@@ -931,9 +1009,15 @@ fn handle(st: &Arc<State>, mut req: Request) {
                 .as_ref()
                 .and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_string()))
                 .unwrap_or_else(|| "视频导览".into());
-            let body =
-                serde_json::to_string(&ListOut { root, title, total: items.len(), cached, items })
-                    .unwrap_or_else(|_| "{}".into());
+            let body = serde_json::to_string(&ListOut {
+                root,
+                title,
+                total: items.len(),
+                cached,
+                items,
+                dirs: snap.dirs.clone(),
+            })
+            .unwrap_or_else(|_| "{}".into());
             let _ = req.respond(json(body));
         }
         p if p.starts_with("/t/") => {
@@ -1108,7 +1192,7 @@ fn main() {
 
     let state = Arc::new(State {
         root: Mutex::new(None),
-        items: Mutex::new(Arc::new(Vec::new())),
+        items: Mutex::new(Arc::new(Snap::default())),
         scan_at: Mutex::new(Instant::now() - Duration::from_secs(60)),
         meta: Mutex::new(HashMap::new()),
         thumbs: Mutex::new(HashSet::new()),

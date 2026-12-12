@@ -80,7 +80,11 @@ header.top{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1p
 .tools .btn{padding:8px 12px;border-radius:9px;font-size:13px}
 .body{flex:1;min-height:0;display:flex}
 #side{width:256px;flex:none;border-right:1px solid var(--line);overflow:auto;padding:10px 8px 30px}
-.sidehead{color:var(--mut);font-size:12px;padding:6px 10px 8px;letter-spacing:.5px}
+.sidehead{color:var(--mut);font-size:12px;padding:6px 10px 8px;letter-spacing:.5px;display:flex;align-items:center;gap:6px}
+.sidehead>span{flex:1;min-width:0}
+#dsort{background:var(--bg);border:1px solid var(--line);border-radius:7px;padding:3px 4px;font-size:12px;color:var(--fg);outline:none;max-width:96px}
+#dsort:focus{border-color:var(--acc)}
+#ddesc{padding:2px 6px;font-size:13px;line-height:1;min-width:24px;text-align:center;border:1px solid var(--line);border-radius:7px;color:var(--fg)}
 .trow{display:flex;align-items:center;gap:6px;padding:6px 8px;border-radius:8px;cursor:pointer;white-space:nowrap}
 .trow:hover{background:var(--hover)}
 .trow.on{background:color-mix(in srgb,var(--acc) 14%,transparent);color:var(--acc);font-weight:600}
@@ -88,6 +92,7 @@ header.top{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1p
 .ficon{width:16px;height:16px;flex:none;fill:currentColor;opacity:.75}
 .tname{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
 .tcount{color:var(--mut);font-size:11px;font-weight:400}
+.tsize{color:var(--mut);font-size:11px;font-weight:400;opacity:.85}
 main{flex:1;min-width:0;overflow:auto;padding:18px 20px 60px}
 #grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:16px}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;overflow:hidden;cursor:pointer;box-shadow:var(--shadow);transition:transform .14s ease,border-color .14s ease}
@@ -219,7 +224,16 @@ main{flex:1;min-width:0;overflow:auto;padding:18px 20px 60px}
   </header>
   <div class="body">
     <aside id="side">
-      <div class="sidehead">文件夹</div>
+      <div class="sidehead">
+        <span>文件夹</span>
+        <select id="dsort" title="文件夹排序方式">
+          <option value="name">名称</option>
+          <option value="items">元素数</option>
+          <option value="size">大小</option>
+          <option value="videos">视频数</option>
+        </select>
+        <button id="ddesc" class="link" title="切换升序 / 降序">↓</button>
+      </div>
       <div id="tree"></div>
     </aside>
     <main>
@@ -265,7 +279,7 @@ main{flex:1;min-width:0;overflow:auto;padding:18px 20px 60px}
 <script>
 const $ = s => document.querySelector(s);
 const BATCH = 60;
-const S = { items: [], view: [], dir: '', q: '', sort: 'dir', cur: -1, shown: 0, sig: '', toggled: new Set(), cached: 0, total: 0, title: '', root: '', base: '' };
+const S = { items: [], view: [], dir: '', q: '', sort: 'dir', cur: -1, shown: 0, sig: '', toggled: new Set(), cached: 0, total: 0, title: '', root: '', base: '', dirs: [], dsort: 'name', ddesc: false };
 const cards = new Map();
 
 const fmtSize = n => n >= 1073741824 ? (n/1073741824).toFixed(2)+' GB'
@@ -354,7 +368,7 @@ $('#switch').onclick = () => showLaunch(S.root);
 
 /* ---------- 目录树 ---------- */
 function buildTree(){
-  const root = { name:'全部视频', path:'', count:0, children:new Map() };
+  const root = { name:'全部视频', path:'', count:0, items:0, size:0, children:new Map() };
   for (const v of S.items){
     let node = root; node.count++;
     if (!v.dir) continue;
@@ -362,21 +376,57 @@ function buildTree(){
     for (const part of v.dir.split('/')){
       acc = acc ? acc + '/' + part : part;
       let c = node.children.get(part);
-      if (!c){ c = { name:part, path:acc, count:0, children:new Map() }; node.children.set(part, c); }
+      if (!c){ c = { name:part, path:acc, count:0, items:0, size:0, children:new Map() }; node.children.set(part, c); }
       c.count++; node = c;
     }
   }
+  // 服务端算好的文件夹统计覆盖进来：items 是本层元素数，size 含子文件夹
+  const stat = new Map((S.dirs || []).map(d => [d.path, d]));
+  const fill = n => {
+    const d = stat.get(n.path);
+    if (d){ n.items = d.items || 0; n.size = d.size; }
+    for (const c of n.children.values()) fill(c);
+  };
+  fill(root);
+  // 兜底：服务端没给统计时（比如读的是旧索引），用视频自身的大小累加
+  if (!stat.size){
+    for (const v of S.items){
+      let node = root; node.size += v.size; node.items++;
+      if (!v.dir) continue;
+      for (const part of v.dir.split('/')){
+        node = node.children.get(part);
+        if (!node) break;
+        node.size += v.size; node.items++;
+      }
+    }
+  }
   return root;
+}
+/* 同级文件夹排序：按名称 / 元素数 / 大小 / 视频数，可升可降 */
+function cmpDir(a, b){
+  let r = 0;
+  if (S.dsort === 'items') r = a.items - b.items;
+  else if (S.dsort === 'size') r = a.size - b.size;
+  else if (S.dsort === 'videos') r = a.count - b.count;
+  if (!r) r = a.name.localeCompare(b.name, 'zh');
+  return S.ddesc ? -r : r;
 }
 function row(n){
   const el = document.createElement('div');
   el.className = 'trow' + (S.dir === n.path ? ' on' : '');
   el.style.paddingLeft = (6 + n.depth*13) + 'px';
-  el.innerHTML = '<span class="caret"></span><svg class="ficon" viewBox="0 0 24 24"><path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span class="tname"></span><span class="tcount"></span>';
+  el.innerHTML = '<span class="caret"></span><svg class="ficon" viewBox="0 0 24 24"><path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span class="tname"></span><span class="tsize"></span><span class="tcount"></span>';
   el.querySelector('.caret').textContent = n.hasKids ? (n.collapsed ? '▸' : '▾') : '';
   el.querySelector('.tname').textContent = n.name;
-  el.querySelector('.tcount').textContent = n.count;
-  el.title = n.path || '全部视频';
+  // 行尾的数字跟着排序方式走：按元素数排就显示元素数，否则显示视频数
+  const byItems = S.dsort === 'items';
+  el.querySelector('.tcount').textContent = byItems ? n.items : n.count;
+  el.querySelector('.tcount').title = byItems ? '元素数（本层直接数，子文件夹算 1 个）' : '视频数（含子文件夹）';
+  el.querySelector('.tsize').textContent = n.size ? fmtSize(n.size) : '';
+  el.title = (n.path || '全部视频') +
+    `\n视频 ${n.count} 个（含子文件夹）` +
+    (n.items ? `\n元素 ${n.items} 个（本层直接数）` : '') +
+    (n.size ? `\n大小 ${fmtSize(n.size)}（含子文件夹）` : '');
   el.onclick = e => {
     if (n.hasKids && e.target.classList.contains('caret')){
       if (S.toggled.has(n.path)) S.toggled.delete(n.path); else S.toggled.add(n.path);
@@ -395,13 +445,23 @@ function row(n){
 function renderTree(){
   const root = buildTree();
   const box = $('#tree'); box.textContent = '';
-  box.appendChild(row({ name:'全部视频', path:'', count:root.count, depth:0, hasKids:false }));
+  // 先按当前排序方式算出所有文件夹的先后顺序（含折叠的），
+  // 网格"按文件夹"排序时跟着它走，两边顺序保持一致
+  const rank = new Map(); let seq = 0;
+  const order = node => {
+    rank.set(node.path, seq++);
+    for (const k of [...node.children.values()].sort(cmpDir)) order(k);
+  };
+  order(root);
+  S.rank = rank;
+
+  box.appendChild(row({ name:'全部视频', path:'', count:root.count, items:root.items, size:root.size, depth:0, hasKids:false }));
   const walk = (node, depth) => {
-    const kids = [...node.children.values()].sort((a,b) => a.name.localeCompare(b.name, 'zh'));
+    const kids = [...node.children.values()].sort(cmpDir);
     for (const k of kids){
       const hasKids = k.children.size > 0;
       const collapsed = hasKids && ((depth >= 2) !== S.toggled.has(k.path));
-      box.appendChild(row({ name:k.name, path:k.path, count:k.count, depth, hasKids, collapsed }));
+      box.appendChild(row({ name:k.name, path:k.path, count:k.count, items:k.items, size:k.size, depth, hasKids, collapsed }));
       if (hasKids && !collapsed) walk(k, depth + 1);
     }
   };
@@ -452,7 +512,8 @@ function apply(){
     return true;
   });
   const cmp = {
-    dir:  (a,b) => a.dir.localeCompare(b.dir,'zh') || a.name.localeCompare(b.name,'zh'),
+    dir:  (a,b) => (S.rank ? (S.rank.get(a.dir) ?? 1e9) - (S.rank.get(b.dir) ?? 1e9) : 0)
+               || a.dir.localeCompare(b.dir,'zh') || a.name.localeCompare(b.name,'zh'),
     name: (a,b) => a.name.localeCompare(b.name,'zh'),
     time: (a,b) => b.mtime - a.mtime,
     size: (a,b) => b.size - a.size,
@@ -598,11 +659,12 @@ function genThumb(v){
 async function load(){
   const d = await (await fetch('/api/list', {cache:'no-store'})).json();
   S.items = d.items || [];
+  S.dirs = d.dirs || [];
   S.total = d.total || 0; S.cached = d.cached || 0;
   S.title = d.title || '视频导览'; S.root = d.root || '';
   $('#title').textContent = S.title; $('#title').title = S.root; document.title = S.title;
   updateProgress();
-  const sig = S.items.map(v => v.id).join(',');
+  const sig = S.items.map(v => v.id).join(',') + '|' + S.dirs.map(x => x.path + ':' + x.items + ':' + x.size).join(',');
   if (sig !== S.sig){ S.sig = sig; renderTree(); apply(); }
   else { for (const v of S.view){ const el = cards.get(v.id); if (el) fill(el, v); } }
   return d;
@@ -780,6 +842,22 @@ async function refreshRecent(){
 /* ---------- 交互 ---------- */
 $('#q').addEventListener('input', e => { S.q = e.target.value; apply(); });
 $('#sort').addEventListener('change', e => { S.sort = e.target.value; apply(); });
+/* 文件夹排序：选择记在本地，下次打开还是这个顺序 */
+const DKEY = 'vidsite.dsort';
+try {
+  const saved = JSON.parse(localStorage.getItem(DKEY) || 'null');
+  if (saved && saved.k){ S.dsort = saved.k; S.ddesc = !!saved.d; }
+} catch (e) {}
+if (!['name','items','size','videos'].includes(S.dsort)) S.dsort = 'name';
+const syncDirSort = () => {
+  $('#dsort').value = S.dsort;
+  $('#ddesc').textContent = S.ddesc ? '↑' : '↓';
+  $('#ddesc').title = S.ddesc ? '当前降序，点一下改成升序' : '当前升序，点一下改成降序';
+};
+const saveDirSort = () => { try { localStorage.setItem(DKEY, JSON.stringify({k:S.dsort, d:S.ddesc})); } catch (e) {} };
+$('#dsort').addEventListener('change', e => { S.dsort = e.target.value; saveDirSort(); renderTree(); apply(); });
+$('#ddesc').onclick = () => { S.ddesc = !S.ddesc; syncDirSort(); saveDirSort(); renderTree(); apply(); };
+syncDirSort();
 $('#refresh').onclick = () => load();
 new IntersectionObserver(es => { if (es[0].isIntersecting) more(); }, {rootMargin:'800px'}).observe($('#sentinel'));
 
