@@ -886,7 +886,9 @@ fn handle(st: &Arc<State>, mut req: Request) {
             let _ = req.respond(Response::from_data(Vec::new()).with_status_code(204));
         }
         "/api/ping" => {
-            let _ = req.respond(text("vidsite"));
+            // 第二行带缓存根目录：别的安装据此判断"是不是自己人"
+            let body = format!("vidsite\n{}", st.base.to_string_lossy());
+            let _ = req.respond(text(&body));
         }
         "/api/state" => {
             let root = st.root.lock().unwrap().as_ref().map(|p| p.to_string_lossy().to_string());
@@ -1157,17 +1159,35 @@ fn open_browser(url: &str) {
     let _ = r;
 }
 
-/// 端口上是不是已经有一个 vidsite 在跑（用于"重复双击时直接打开页面"）。
-fn is_vidsite(port: u16) -> bool {
+/// 端口上是不是已经有一个 vidsite 在跑；是的话返回它的缓存根目录。
+/// 旧版本只回 "vidsite" 没有路径，返回 None——宁可不复用，也不能把别人的缓存当成自己的。
+fn vidsite_base(port: u16) -> Option<String> {
     let mut s = match TcpStream::connect(("127.0.0.1", port)) {
         Ok(s) => s,
-        Err(_) => return false,
+        Err(_) => return None,
     };
     let _ = s.set_read_timeout(Some(Duration::from_millis(800)));
     let _ = s.write_all(b"GET /api/ping HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n");
     let mut buf = String::new();
     let _ = s.read_to_string(&mut buf);
-    buf.contains("vidsite")
+    let body = buf.split("\r\n\r\n").nth(1).unwrap_or("");
+    let mut it = body.lines();
+    if it.next().map(|x| x.trim()) != Some("vidsite") {
+        return None;
+    }
+    let base = it.next().unwrap_or("").trim().to_string();
+    if base.is_empty() {
+        None
+    } else {
+        Some(base)
+    }
+}
+
+/// 两个路径是不是同一个目录（忽略大小写，解析不了就按原样比）。
+fn same_dir(a: &Path, b: &Path) -> bool {
+    let ca = fs::canonicalize(a).unwrap_or_else(|_| a.to_path_buf());
+    let cb = fs::canonicalize(b).unwrap_or_else(|_| b.to_path_buf());
+    ca.to_string_lossy().to_lowercase() == cb.to_string_lossy().to_lowercase()
 }
 
 fn die(msg: &str) -> ! {
@@ -1209,7 +1229,8 @@ fn main() {
         }
     }
 
-    // 端口被占用就顺延；如果占用者正是另一个 vidsite，直接把它的页面打开。
+    // 端口被占用就顺延；只有占用者是"同一份安装"（缓存目录相同）的另一个实例，
+    // 才直接打开它的页面。别的安装各用各的缓存，互不干扰。
     let mut bound = None;
     for i in 0..20u16 {
         let port = args.port + i;
@@ -1217,9 +1238,11 @@ fn main() {
             bound = Some((s, port));
             break;
         }
-        if is_vidsite(port) {
-            open_browser(&format!("http://127.0.0.1:{}/", port));
-            return;
+        if let Some(b) = vidsite_base(port) {
+            if same_dir(Path::new(&b), &state.base) {
+                open_browser(&format!("http://127.0.0.1:{}/", port));
+                return;
+            }
         }
     }
     let (server, port) = bound.unwrap_or_else(|| die("连续 20 个端口都被占用了，请用 --port 指定一个端口"));
