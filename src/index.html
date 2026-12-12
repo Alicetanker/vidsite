@@ -218,7 +218,7 @@ main{flex:1;min-width:0;overflow:auto;padding:18px 20px 60px}
         <option value="dur">按时长</option>
       </select>
       <button class="btn" id="refresh">刷新</button>
-      <button class="btn" id="buildall" title="为所有还没缩略图的视频生成缩略图（同时最多 6 个）">生成全部缩略图</button>
+      <button class="btn" id="buildall" title="为所有还没缩略图的视频逐个生成缩略图（同时只处理 1 个）">生成全部缩略图</button>
       <button class="btn" id="caches">缓存</button>
       <button class="btn" id="switch">切换文件夹</button>
       <button class="btn" id="quit2">退出</button>
@@ -539,7 +539,7 @@ const queue = []; let running = 0; const MAX = 4;
 const busy = new Set();   // 正在抽帧的视频 id，滚动懒加载与批量任务共用，避免重复处理
 function enqueue(job){ queue.push(job); pump(); }
 function pump(){
-  if (bulkOn) return;              // 批量任务进行中，交给批量任务统一跑（并发封顶 6）
+  if (bulkOn) return;              // 批量任务进行中，交给批量任务逐个跑
   while (running < MAX && queue.length){
     const job = queue.shift();
     if (busy.has(job.v.id) || job.v.thumb || job.v.fail) continue;
@@ -557,13 +557,17 @@ function pump(){
         fetch('/api/thumb/' + job.v.id + '?fail=1', {method:'POST', body:'x'}).catch(()=>{});
         updateProgress();
       }
-    }).finally(() => { busy.delete(job.v.id); running--; pump(); });
+    }).finally(() => {
+      busy.delete(job.v.id); running--;
+      // 批量在等懒加载收尾时，靠这里把它接上，避免卡住
+      if (bulkOn) bulkPump(); else pump();
+    });
   }
 }
 /* ---------- 一键生成全部缩略图：独立批量任务，固定 6 并发 ----------
    与滚动懒加载共用 busy 标记，不会重复处理同一个视频；
    进度直接更新左上角原有的“缩略图 x/y”，不加新进度条。 */
-const BULK_MAX = 6;
+const BULK_MAX = 1;
 let bulkQueue = [], bulkRunning = 0, bulkOn = false, bulkRoot = '';
 function bulkDone(){
   if (!bulkOn || bulkRunning || bulkQueue.length) return;
@@ -573,7 +577,7 @@ function bulkDone(){
   load();  // 用服务端的最新状态校准进度
 }
 function bulkPump(){
-  // 懒加载正在跑的任务也算进来，两边加起来不超过 6
+  // 懒加载正在跑的任务也算进来，两边加起来不超过 1（逐个处理）
   while (bulkRunning + running < BULK_MAX && bulkQueue.length){
     if (S.root !== bulkRoot){ bulkQueue.length = 0; break; }  // 中途换了文件夹就停下
     const v = bulkQueue.shift();
