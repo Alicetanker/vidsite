@@ -95,6 +95,8 @@ struct State {
     cur: Mutex<PathBuf>,
     /// 上次写入 index.json 时的内容指纹，避免重复落盘
     sig: Mutex<u64>,
+    /// 当前开着的页面：页面 id → 最后一次心跳时间。全部页面关掉就退出程序。
+    clients: Mutex<HashMap<String, Instant>>,
 }
 
 fn fnv1a(s: &str) -> u64 {
@@ -969,6 +971,22 @@ fn handle(st: &Arc<State>, mut req: Request) {
                 std::process::exit(0);
             });
         }
+        // 页面心跳：只要还有页面开着，程序就活着
+        "/api/hb" if post => {
+            if let Some(c) = query_param(query, "c") {
+                if !c.is_empty() && c.len() <= 64 {
+                    st.clients.lock().unwrap().insert(c, Instant::now());
+                }
+            }
+            let _ = req.respond(text("ok"));
+        }
+        // 页面关闭时发来的告别：立刻注销，页面全关后程序退出
+        "/api/bye" if post => {
+            if let Some(c) = query_param(query, "c") {
+                st.clients.lock().unwrap().remove(&c);
+            }
+            let _ = req.respond(text("ok"));
+        }
         "/api/list" => {
             let snap = st.snapshot();
             let meta = st.meta.lock().unwrap();
@@ -1097,16 +1115,19 @@ struct Args {
     port: u16,
     open: bool,
     cache: Option<PathBuf>,
+    /// 关掉所有页面后也继续在后台运行（默认：页面全关就退出）
+    keep: bool,
 }
 
 fn parse_args() -> Args {
-    let mut a = Args { root: None, port: 8080, open: true, cache: None };
+    let mut a = Args { root: None, port: 8080, open: true, cache: None, keep: false };
     let mut it = env::args().skip(1);
     while let Some(s) = it.next() {
         match s.as_str() {
             "--port" => a.port = it.next().and_then(|x| x.parse().ok()).unwrap_or(8080),
             "--cache" => a.cache = it.next().map(PathBuf::from),
             "--no-open" => a.open = false,
+            "--keep-alive" => a.keep = true,
             _ => a.root = Some(PathBuf::from(s)),
         }
     }
@@ -1220,6 +1241,7 @@ fn main() {
         cur: Mutex::new(base.clone()),
         base,
         sig: Mutex::new(0),
+        clients: Mutex::new(HashMap::new()),
     });
     if let Some(r) = &args.root {
         if let Ok(p) = fs::canonicalize(r).map(clean_path) {
@@ -1249,7 +1271,36 @@ fn main() {
     let server = Arc::new(server);
     let url = format!("http://127.0.0.1:{}/", port);
     println!("视频导览已启动: {}", url);
-    println!("由 Alicetanker 制作 · 关闭这个窗口即可退出");
+    println!("由 Alicetanker 制作 · 关闭所有页面即自动退出（--keep-alive 可保持后台运行）");
+
+    // 看门狗：页面全关就退出，端口不留着。
+    // - 页面关闭时会发 /api/bye，立刻注销；
+    // - 浏览器被强杀时收不到告别，靠心跳超时（后台标签页会被浏览器降频，留足 2 分钟）。
+    if !args.keep {
+        let st = state.clone();
+        thread::spawn(move || {
+            let mut ever = false;
+            let mut empty_since: Option<Instant> = None;
+            loop {
+                thread::sleep(Duration::from_secs(2));
+                let now = Instant::now();
+                let mut c = st.clients.lock().unwrap();
+                c.retain(|_, t| now.duration_since(*t) < Duration::from_secs(120));
+                if !c.is_empty() {
+                    ever = true;
+                    empty_since = None;
+                    continue;
+                }
+                if !ever {
+                    continue; // 页面还没打开过，不许退
+                }
+                let since = *empty_since.get_or_insert(now);
+                if now.duration_since(since) >= Duration::from_secs(5) {
+                    std::process::exit(0);
+                }
+            }
+        });
+    }
 
     for _ in 0..8 {
         let (srv, st) = (server.clone(), state.clone());

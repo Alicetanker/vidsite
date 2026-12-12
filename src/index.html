@@ -863,6 +863,18 @@ syncDirSort();
 $('#refresh').onclick = () => load();
 new IntersectionObserver(es => { if (es[0].isIntersecting) more(); }, {rootMargin:'800px'}).observe($('#sentinel'));
 
+/* ---------- 保活：页面全关就自动退出程序 ---------- */
+const CID = Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+const beat = () => { try { fetch('/api/hb?c=' + CID, {method:'POST', keepalive:true}); } catch (e) {} };
+beat();
+setInterval(beat, 5000);
+// 关闭标签页/浏览器时立刻注销；进 bfcache 的页面不算关闭（之后还能后退回来）
+addEventListener('pagehide', e => {
+  if (e.persisted) return;
+  try { navigator.sendBeacon('/api/bye?c=' + CID); } catch (err) {}
+});
+addEventListener('pageshow', e => { if (e.persisted) beat(); });
+
 /* ---------- 启动 ---------- */
 (async () => {
   try {
