@@ -433,10 +433,12 @@ function row(n){
       renderTree(); return;
     }
     S.dir = n.path;
+    // 选中深层文件夹时，把它上面的各级展开。
+    // 深度 1 默认就是展开的，只有深度 ≥2 才默认折叠，所以只对那几级动手。
     const parts = n.path ? n.path.split('/') : [];
-    for (let i = 1; i < parts.length; i++){          // 选中深层文件夹时，把上级逐层展开
+    for (let i = 2; i < parts.length; i++){
       const p = parts.slice(0, i).join('/');
-      if ((i + 1 >= 2) !== S.toggled.has(p)) S.toggled.add(p);
+      if (!S.toggled.has(p)) S.toggled.add(p);
     }
     renderTree(); apply();
   };
